@@ -1,0 +1,16 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "build",
+			"type": "shell",
+			"command": "ninja",
+			"group": "build"
+		},
+		{
+			"label": "clean",
+			"type": "process",
+			"command": "boclean.bat"
+		}
+	]
+}
