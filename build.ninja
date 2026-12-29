@@ -1,0 +1,29 @@
+cflags = -fno-builtin -fno-stack-protector -nostdinc -Wall -Wextra -I include
+aflags = --64 -msyntax=intel -mmnemonic=intel
+lflags = -s -nostdlib -e UefiMain --subsystem 10 -shared
+efiobj = obj/efi/efi*.o
+ldselect = python ./build/ldselect.py
+asselect = python ./build/asselect.py
+
+rule as
+	command = $asselect $aflags $in -o $out
+
+rule cc
+	command = x86_64-w64-mingw32-gcc -c $cflags $in -o $out
+
+rule ld_boot
+	command = $ldselect $in $efiobj $lflags -o $out
+
+rule ld_scheck
+	command = $ldselect $in $efiobj obj/snailfs.o $lflags -o $out
+
+build obj/efi/efigvars.o: cc src/efi/efigvars.c
+build obj/efi/eficio.o: cc src/efi/eficio.c
+build obj/efi/efierr.o: cc src/efi/efierr.c
+build obj/efi/efimem.o: cc src/efi/efimem.c
+build obj/efi/efiutils.o: cc src/efi/efiutils.c
+build obj/snailfs.o: cc src/snailfs.c
+build obj/final/bootx64.o: cc src/bootx64.c
+build obj/final/scheck.o: cc src/scheck.c
+build bin/bootx64.efi: ld_boot obj/final/bootx64.o
+build bin/scheck.efi: ld_scheck obj/final/scheck.o
