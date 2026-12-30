@@ -1,4 +1,4 @@
-cflags = -fno-builtin -fno-stack-protector -nostdinc -Wall -Wextra -I include
+cflags = -fno-builtin -fno-stack-protector -mno-stack-arg-probe -nostdinc -Wall -Wextra -I include
 aflags = --64 -msyntax=intel -mmnemonic=intel
 lflags = -s -nostdlib -e UefiMain --subsystem 10 -shared
 efiobj = obj/efi/efi*.o
