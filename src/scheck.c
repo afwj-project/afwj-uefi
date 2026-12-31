@@ -182,12 +182,9 @@ EFI_STATUS UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* SystemTable)
 		return Status;
 	}
 	gST->ConOut->OutputString(gST->ConOut, L"\r\nPROFIT: kernel file found\r\n");
-	SNAILFS_FILE* KernelFile = UefiSnailFileOpen(L"/kernel.bin", 'r', &Status);
-	if (KernelFile == NULL || Status != EFI_SUCCESS) UefiErrorShutdown(Status, L"UefiSnailFileOpen >> 0yeYNwaiUTEG << [scheck::UefiMain]");
-	gST->ConOut->OutputString(gST->ConOut, L"Reading kernel file...\r\n");
-	UefiSnailFileRead(&KernelInfo.KernelBuffer, KernelFile->FileSize, KernelFile);
-	UefiSnailFileClose(KernelFile);
-	gST->ConOut->OutputString(gST->ConOut, L"Sharing OS kernel file...\r\n");
+	KernelInfo.FoundFileSize = KernelFileInfo->FileSize;
+	KernelInfo.StartSectorAddress = KernelFileInfo->FirstNodeAddress;
+	gST->ConOut->OutputString(gST->ConOut, L"Sharing OS kernel information...\r\n");
 	UefiFree(gOperatingSystemEntry);
 	UefiFree(BootRecordBuffer);
 	UefiFree(TableHdrBuffer);
