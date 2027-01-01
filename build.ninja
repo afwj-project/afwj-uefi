@@ -12,7 +12,7 @@ rule cc
   command = x86_64-w64-mingw32-gcc -c $cflags $in -o $out
 
 rule ld_boot
-  command = $ldselect $in $efiobj $lflags -o $out
+  command = $ldselect $in $efiobj obj/snailfs.o $lflags -o $out
 
 rule ld_scheck
   command = $ldselect $in $efiobj obj/snailfs.o $lflags -o $out
