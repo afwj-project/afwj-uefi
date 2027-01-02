@@ -4,12 +4,16 @@
 #include "kbinfm.h"
 #include "snailfs.h"
 
+#define KERNEL_VIRTUAL_BASE 0x0000000010001000
 #define SYSTEM_CHECK_LOCATION { L"efi", L"afwjos", L"scheck.efi" }
 
 typedef struct {
 	EFI_MEMORY_DESCRIPTOR* MemoryMap;
 	UINTN MemoryMapSize;
 	UINTN DescriptorSize;
+	UINT64 KernelPhysicalAddress;
+	UINT64 KernelVirtualAddress;
+	UINTN KernelPageCount;
 } BOOT_INFO;
 
 EFI_HANDLE SystemCheckImage = NULL;
@@ -50,8 +54,13 @@ VOID UefiLoadSystemCheck(IN EFI_HANDLE ImageHandle) {
 EFI_STATUS UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* SystemTable) {
 	EFI_STATUS Status;
 	EFI_INPUT_KEY ShutdownKey;
+	UINTN CurrentMapSize;
 	UINTN HandleCount;
+	UINTN KernelPageCount;
 	UINTN ExitDataSize = 0;
+	UINT64 OldCr3 = 0;
+	EFI_PHYSICAL_ADDRESS KernelPhysicalAddress = 0;
+	BOOT_INFO BootInfo;
 	CHAR16* ExitData = NULL;
 	EFI_HANDLE* BlockControllerHandles = NULL;
 	FOUND_KERNEL_INFO* KernelInfo;
@@ -62,6 +71,8 @@ EFI_STATUS UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* SystemTable)
 	UINT8* TableHdrBuffer;
 	SNAILFS_FILE* KernelFile = NULL;
 	KERNEL_BINARY* KernelBinary = NULL;
+	UINT64* OldPml4 = NULL;
+	UINT64* NewPml4 = NULL;
 	VOID (*KernelEntry)(BOOT_INFO*);
 	gST = SystemTable;
 	gBS = SystemTable->BootServices;
@@ -135,7 +146,7 @@ EFI_STATUS UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* SystemTable)
 		gST->ConOut->OutputString(gST->ConOut, L"Unable to find OS partition!\r\n");
 		UefiFree(GptHeaderBuffer);
 		UefiFree(PartitionEntryBuffer);
-		UefiErrorShutdown(EFI_NOT_FOUND, L"if >> vEFmDMkCqT6+ << [bootx64::UefiMain]");
+		UefiErrorShutdown(EFI_NOT_FOUND, L"IsZeroGUID >> vEFmDMkCqT6+ << [bootx64::UefiMain]");
 	}
 	UefiMemCpy(gOperatingSystemEntry, &PartitionEntry[1], sizeof(EFI_PARTITION_ENTRY));
 	gOperatingSystemBlockIo = gBlockIoProtocol;
@@ -173,24 +184,93 @@ EFI_STATUS UefiMain(IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE* SystemTable)
 		UefiSnailFileClose(KernelFile);
 		UefiFree(gOperatingSystemEntry);
 		UefiFree(TableHdrBuffer);
-		UefiErrorShutdown(EFI_NOT_FOUND, L"if >> 0y8r6k7g5X9i << [bootx64::UefiMain]");
+		UefiErrorShutdown(EFI_NOT_FOUND, L"if >> pt7cSEzXgKc4 << [bootx64::UefiMain]");
 	}
 	KernelBinary = (KERNEL_BINARY*)UefiMalloc(sizeof(KERNEL_BINARY));
 	UefiSnailFileRead(KernelBinary, KernelFile->FileSize, KernelFile);
 	UefiSnailFileClose(KernelFile);
-	gST->ConOut->OutputString(gST->ConOut, L"\r\nChecking kernel binary code...\r\n");
+	gST->ConOut->OutputString(gST->ConOut, L"\r\nChecking kernel binary file...\r\n");
 	if (IsZeroSpace(KernelBinary->Version, sizeof(KernelBinary->Version))) {
 		UefiFree(gOperatingSystemEntry);
 		UefiFree(TableHdrBuffer);
 		UefiFree(KernelBinary);
-		gST->ConOut->OutputString(gST->ConOut, L"FAILED: Kernel binary code is corrupted!\r\n");
-		UefiErrorShutdown(Status, L"if >> oFGs2zDOwEu9 << [bootx64::UefiMain]");
+		gST->ConOut->OutputString(gST->ConOut, L"FAILED: Kernel binary file is corrupted!\r\n");
+		UefiErrorShutdown(EFI_NOT_FOUND, L"IsZeroSpace >> oFGs2zDOwEu9 << [bootx64::UefiMain]");
 	}
 	gST->ConOut->OutputString(gST->ConOut, L"PROFIT: Completed to verify kernel information!\r\n");
-	KernelEntry = (VOID (*)(BOOT_INFO*))KernelBinary->BinaryCode;
+	KernelPageCount = (KernelBinary->BinarySize + 0x0FFF) / 0x1000;
+	Status = gBS->AllocatePages(AllocateAnyPages, EfiLoaderData, KernelPageCount, &KernelPhysicalAddress);
+	if (Status != EFI_SUCCESS) {
+		UefiFree(gOperatingSystemEntry);
+		UefiFree(TableHdrBuffer);
+		UefiFree(KernelBinary);
+		UefiErrorShutdown(Status, L"AllocatePages >> CRf9bAk5kAri << [bootx64::UefiMain]");
+	}
+	gST->ConOut->OutputString(gST->ConOut, L"Loading kernel binary code into page...\r\n");
+	UefiMemCpy((VOID*)KernelPhysicalAddress, KernelBinary->BinaryCode, KernelBinary->BinarySize);
+	gST->ConOut->OutputString(gST->ConOut, L"Setting up PML4 table...\r\n");
+	__asm__ volatile ("mov %%cr3, %0" : "=r"(OldCr3));
+	OldPml4 = (UINT64*)(OldCr3 & PAGE_ADDR_MASK);
+	NewPml4 = UefiPageTableInit();
+	if (NewPml4 == NULL) {
+		UefiFree(gOperatingSystemEntry);
+		UefiFree(TableHdrBuffer);
+		UefiFree(KernelBinary);
+		UefiErrorShutdown(EFI_OUT_OF_RESOURCES, L"UefiPageTableInit >> HhKwoYEpH7mC << [bootx64::UefiMain]");
+	}
+	UefiMemCpy(NewPml4, OldPml4, 0x1000);
+	for (UINTN i = 0; i < KernelPageCount; i++) {
+		Status = UefiMapPage(NewPml4, KERNEL_VIRTUAL_BASE + i * 0x1000, KernelPhysicalAddress + i * 0x1000);
+		if (Status != EFI_SUCCESS) {
+			UefiFree(gOperatingSystemEntry);
+			UefiFree(TableHdrBuffer);
+			UefiFree(KernelBinary);
+			UefiErrorShutdown(Status, L"UefiMapPage >> gZoDBS3dhOL2 << [bootx64::UefiMain]");
+		}
+	}
 	gST->ConOut->OutputString(gST->ConOut, L"Loading memory descriptor...\r\n");
-	// TODO: Add logic which get memory descriptor.
-	// TODO: Add logic which execute kernel.
+	Status = UefiMemMapInit();
+	if (Status != EFI_SUCCESS && Status != EFI_BUFFER_TOO_SMALL) {
+		UefiFree(gOperatingSystemEntry);
+		UefiFree(TableHdrBuffer);
+		UefiFree(KernelBinary);
+		UefiErrorShutdown(Status, L"UefiMemMapInit >> zBTZlBwlPUWW << [bootx64::UefiMain]");
+	}
+	MemoryMapData.MemoryMapSize += MemoryMapData.DescriptorSize * 2;
+	Status = gBS->AllocatePool(EfiLoaderData, MemoryMapData.MemoryMapSize, (VOID**)&MemoryMapData.MemoryMap);
+	if (Status != EFI_SUCCESS) {
+		UefiFree(gOperatingSystemEntry);
+		UefiFree(TableHdrBuffer);
+		UefiFree(KernelBinary);
+		UefiErrorShutdown(Status, L"AllocatePool >> 8+yGdCxqF11w << [bootx64::UefiMain]");
+	}
+	while (TRUE) {
+		CurrentMapSize = MemoryMapData.MemoryMapSize;
+		Status = gBS->GetMemoryMap(
+			&CurrentMapSize, MemoryMapData.MemoryMap, &MemoryMapData.MapKey,
+			&MemoryMapData.DescriptorSize, &MemoryMapData.DescriptorVersion);
+		if (Status != EFI_SUCCESS) {
+			UefiFree(gOperatingSystemEntry);
+			UefiFree(TableHdrBuffer);
+			UefiFree(KernelBinary);
+			UefiErrorShutdown(Status, L"AllocatePool >> Xe+wlgrpzLPl << [bootx64::UefiMain]");
+		}
+		Status = gBS->ExitBootServices(ImageHandle, MemoryMapData.MapKey);
+		if (Status == EFI_SUCCESS) {
+			MemoryMapData.MemoryMapSize = CurrentMapSize;
+			break;
+		}
+	}
+	__asm__ volatile ("cli");
+	__asm__ volatile ("mov %0, %%cr3" : : "r"((UINT64)NewPml4) : "memory");
+	BootInfo.MemoryMap = MemoryMapData.MemoryMap;
+	BootInfo.MemoryMapSize = MemoryMapData.MemoryMapSize;
+	BootInfo.DescriptorSize = MemoryMapData.DescriptorSize;
+	BootInfo.KernelPhysicalAddress = KernelPhysicalAddress;
+	BootInfo.KernelVirtualAddress = KERNEL_VIRTUAL_BASE;
+	BootInfo.KernelPageCount = KernelPageCount;
+	KernelEntry = (VOID (*)(BOOT_INFO*))KERNEL_VIRTUAL_BASE;
+	KernelEntry(&BootInfo);
 	gST->ConOut->OutputString(gST->ConOut, L"Press keyboard to shutdown.\r\n");
 	do {
 		Status = gST->ConIn->ReadKeyStroke(gST->ConIn, &ShutdownKey);
